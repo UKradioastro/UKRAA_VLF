@@ -12,6 +12,18 @@
 ;                     and the number multiplies it, so M2.5 = 2.5e-5.
 ;                     A follow-up email is sent if NOAA later upgrades a
 ;                     flare to a higher class letter (e.g. M -> X).
+;   daylight_only   : true = only send flare alert emails between local
+;                     sunrise and sunset (UTC, from the daily Sun data
+;                     fetched by GetDataSun.py - requires the [location]
+;                     latitude/longitude in config/user.ini). A SID
+;                     cannot be recorded at night because the D-layer
+;                     reflection disappears, so night-time flares are
+;                     logged as suppressed and NOT emailed later. If the
+;                     day's Sun data is missing the alert is sent anyway.
+;                     false = alert at any time of day (the default).
+;   daylight_margin_minutes : widen the daylight window by this many
+;                     minutes before sunrise and after sunset (negative
+;                     narrows it). Only used when daylight_only = true.
 ;
 ; [smtp] - the outgoing mail server
 ;
@@ -32,6 +44,8 @@
 [alerts]
 email_enabled = false
 flare_threshold = C1.0
+daylight_only = false
+daylight_margin_minutes = 0
 
 [smtp]
 host = smtp.example.com

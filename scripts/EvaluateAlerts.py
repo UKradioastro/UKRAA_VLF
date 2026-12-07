@@ -452,12 +452,13 @@ def build_heartbeat_email(settings, stations, flares, temp_path, now):
 #
 # ==========================================================================================
 
-def evaluate_flares(settings, state, flares, stations, temp_path,
-                    logfiles_path):
+def evaluate_flares(settings, state, flares, stations, data_path, temp_path,
+                    logfiles_path, now):
     """Send an alert for each flare newly at/above the threshold, or newly
     upgraded to a higher class letter than previously alerted."""
     attachments = (attachment_paths(temp_path, stations)
                    if settings['email_attach_plot'] else [])
+    in_daylight, daylight_reason = daylight_window(settings, data_path, now)
 
     for flare in flares:
         current = flare_current_class(flare)
@@ -485,6 +486,18 @@ def evaluate_flares(settings, state, flares, stations, temp_path,
                         f'(email_enabled = false in alerts.ini)')
             continue
 
+        if not in_daylight:
+            # Record the flare so it is not alerted after sunrise either -
+            # a night-time flare cannot have been recorded by the receiver
+            state['flares'][flare['begin']] = {
+                'letter': letter, 'class': class_text,
+                'suppressed_utc': f'{utc_now():{TIME_FORMAT}}',
+            }
+            log_message(logfiles_path, SOURCE,
+                        f'Alert email suppressed for {class_text} flare '
+                        f'beginning {flare["begin"]} - {daylight_reason}')
+            continue
+
         subject, body = build_alert_email(flare, class_text, previous_class,
                                           settings, stations)
         success, error_text = send_email(settings, subject, body, attachments)
@@ -493,9 +506,10 @@ def evaluate_flares(settings, state, flares, stations, temp_path,
                 'letter': letter, 'class': class_text,
                 'sent_utc': f'{utc_now():{TIME_FORMAT}}',
             }
+            note = f' ({daylight_reason})' if daylight_reason else ''
             log_message(logfiles_path, SOURCE,
                         f'Alert email sent for {class_text} flare '
-                        f'beginning {flare["begin"]}')
+                        f'beginning {flare["begin"]}{note}')
         else:
             # Leave the state unchanged so the send is retried next run
             log_error(logfiles_path, SOURCE,
@@ -609,8 +623,8 @@ def main():
     state_path = state_file(data_path)
     state = load_state(state_path)
 
-    evaluate_flares(settings, state, flares, stations, temp_path,
-                    logfiles_path)
+    evaluate_flares(settings, state, flares, stations, data_path, temp_path,
+                    logfiles_path, now)
     maybe_send_heartbeat(settings, state, flares, stations, temp_path,
                          logfiles_path, now)
     prune_state(state, now)

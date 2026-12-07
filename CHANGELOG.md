@@ -9,6 +9,16 @@ This project uses calendar versioning in the format `YYYY.MM.patch`.
 
 ### Added
 
+- `daylight_only` (and `daylight_margin_minutes`) keys in the `[alerts]`
+  section of `config/alerts.ini`: when enabled, flare alert emails are
+  only sent between local sunrise and sunset (UTC, from the daily Sun
+  data fetched by `GetDataSun.py`) - a SID cannot be recorded at night
+  because the D-layer reflection disappears. Night-time flares are
+  logged as suppressed, not emailed after sunrise; if the day's Sun data
+  is missing the alert is sent anyway. The margin widens (or, if
+  negative, narrows) the window at both ends. Defaults to false - the
+  original alert-at-any-time behaviour. The daily heartbeat email is
+  unaffected.
 - WiFi watchdog for headless Pis - the Pi Zero 2W's WiFi can drop out
   and stay dead until the Pi is power-cycled, leaving it collecting data
   but unreachable and not uploading. `install/install.sh` now disables

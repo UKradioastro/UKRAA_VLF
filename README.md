@@ -391,6 +391,8 @@ Should the user wish to receive flare alert emails, fill in the SMTP and recipie
 [alerts]
 email_enabled = true
 flare_threshold = C1.0
+daylight_only = false
+daylight_margin_minutes = 0
 
 [smtp]
 host = smtp.example.com
@@ -410,6 +412,7 @@ Notes:
 
 * `flare_threshold` is the minimum GOES X-ray flare class that triggers an alert - letter + number, e.g. `C1.0`, `C5.0`, `M1.0`, `X1.0`. The letter sets the decade (A=1e-8, B=1e-7, C=1e-6, M=1e-5, X=1e-4 W/m2) and the number multiplies it, so `M2.5` = 2.5e-5.
 * A follow-up email is sent if NOAA later upgrades a flare to a higher class letter (e.g. M -> X).
+* With `daylight_only = true`, flare alert emails are only sent between local sunrise and sunset (UTC, from the daily Sun data fetched by `GetDataSun.py` - requires the `[location]` latitude/longitude in `user.ini`). The VLF receiver cannot record a SID at night because the D-layer reflection disappears, so night-time flares are logged as suppressed and not emailed later. `daylight_margin_minutes` widens the window by that many minutes before sunrise and after sunset (a negative value narrows it). If the day's Sun data is missing, the alert is sent anyway. The daily heartbeat email is not affected.
 * `to` takes a comma-separated list for multiple recipients.
 * With `attach_plot = true` the current rolling plot (one per configured station) is attached to the email.
 * The `[web] url` setting is included as a link in the emails (blank = omitted).
