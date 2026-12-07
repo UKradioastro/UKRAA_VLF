@@ -6,29 +6,40 @@
 #
 # ==========================================================================================
 #
-# Program to upload the plot images and the plots.json manifest to an
-# external web site by FTP, configured in config/remote-upload.ini (see
-# install/remote-upload.ini.example). The remote folder layout mirrors
-# the local temp folder, so the same WWW/index.html works unchanged on
-# the remote site (upload index.html and the images folder there once,
-# manually):
+# Program to upload the plot images and the plots.json/events.json
+# manifests to an external web site by FTP, configured in
+# config/remote-upload.ini (see install/remote-upload.ini.example). The
+# remote folder layout mirrors the local temp folder, so the same
+# WWW/index.html works unchanged on the remote site (upload index.html
+# and the images folder there once, manually):
 #
 #   <directory>/temp/plots.json
 #   <directory>/temp/rolling/day|3day|7day/<frequency_hz>.png
 #   <directory>/temp/periods/yesterday|3day|7day/<frequency_hz>.png
+#   <directory>/temp/events.json
+#   <directory>/temp/events/YYYY-MM/<CALLSIGN>-YYYY-MM-DD-HHMM.png
 #
-# Two modes, intended to be run from cron shortly after the matching
-# plot scripts (see install/crontabVLF.cron):
+# Three modes, intended to be run from cron shortly after the matching
+# scripts (see install/crontabVLF.cron):
 #
 #   rolling [--days 1|3|7] : the rolling plots for that window
 #                            (every 5 minutes for the 24-hour plots,
 #                            hourly for the 3/7-day plots)
 #   periods                : the midnight-aligned yesterday/3-day/7-day
 #                            plots (daily, after PlotDataPeriod.py)
+#   events                 : the candidate SID event review plots and
+#                            temp/events.json for the CANDIDATE SID
+#                            EVENTS section (daily, after
+#                            ExtractSIDEvents.py; also run manually
+#                            after ReportSIDMonth.py refreshes the
+#                            manifest)
 #
-# Both modes also refresh temp/plots.json on the remote site (uploaded
-# last, so the manifest never references an image that is not there yet).
-# Plot types disabled in config/plots.ini are skipped.
+# The rolling/periods modes also refresh temp/plots.json on the remote
+# site, and the events mode temp/events.json (each uploaded last, so a
+# manifest never references an image that is not there yet). Plot types
+# disabled in config/plots.ini are skipped. The events mode exits
+# quietly while temp/events.json does not exist (BAA SID reporting not
+# configured - see config/baa-report.ini).
 #
 # While uploads are disabled (enabled = false, or no remote-upload.ini)
 # the script exits quietly, so the cron entries can stay in place.
@@ -48,6 +59,7 @@
 import argparse
 import configparser
 import ftplib
+import json
 import os
 import posixpath
 import sys
@@ -77,11 +89,13 @@ PERIOD_FOLDERS = (
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description='Upload the plot images and plots.json manifest to an '
-                    'external web site by FTP.')
-    parser.add_argument('mode', choices=('rolling', 'periods'),
+        description='Upload the plot images and the plots.json/events.json '
+                    'manifests to an external web site by FTP.')
+    parser.add_argument('mode', choices=('rolling', 'periods', 'events'),
                         help='rolling: the rolling plots; periods: the '
-                             'midnight-aligned yesterday/3-day/7-day plots')
+                             'midnight-aligned yesterday/3-day/7-day plots; '
+                             'events: the candidate SID event review plots '
+                             'and events.json')
     parser.add_argument('--days', type=int, choices=sorted(ROLLING_WINDOWS),
                         default=1,
                         help='rolling window to upload (default 1; '
@@ -154,6 +168,36 @@ def folder_entries(local_folder, remote_folder):
             for name in sorted(os.listdir(local_folder))
             if name.endswith('.png')
             and os.path.isfile(os.path.join(local_folder, name))]
+
+
+def collect_event_uploads(paths, remote_base, logfiles_path):
+    """Return the (local path, remote folder, filename) upload list for
+    the events mode - the review plots for the months listed in
+    temp/events.json, ending with events.json itself - or None when
+    there is nothing to do (no manifest yet, or it is unreadable)."""
+    temp_path = paths['temp']
+    remote_temp = posixpath.join(remote_base, 'temp')
+    manifest_path = os.path.join(temp_path, 'events.json')
+    if not os.path.isfile(manifest_path):
+        # BAA SID reporting not configured/run yet - the quiet case, so
+        # the cron entry can stay in place
+        return None
+    try:
+        with open(manifest_path) as manifest_file:
+            months = json.load(manifest_file).get('months', [])
+    except (OSError, ValueError) as error:
+        log_error(logfiles_path, SOURCE,
+                  f'Failed to read {manifest_path}: {error} - not uploaded')
+        return None
+
+    entries = []
+    for month in months:
+        entries.extend(folder_entries(
+            os.path.join(temp_path, 'events', month),
+            posixpath.join(remote_temp, 'events', month)))
+    # Manifest last, so it never references a plot not yet uploaded
+    entries.append((manifest_path, remote_temp, 'events.json'))
+    return entries
 
 
 def collect_uploads(mode, days, paths, remote_base, logfiles_path):
@@ -240,11 +284,18 @@ def main():
         return 1
 
     remote_base = settings['directory'].rstrip('/') or '/'
-    label = (f'rolling {ROLLING_WINDOWS[args.days]["label"]}'
-             if args.mode == 'rolling' else 'period')
+    if args.mode == 'rolling':
+        label = f'rolling {ROLLING_WINDOWS[args.days]["label"]}'
+    elif args.mode == 'periods':
+        label = 'period'
+    else:
+        label = 'SID events'
 
-    entries = collect_uploads(args.mode, args.days, paths, remote_base,
-                              logfiles_path)
+    if args.mode == 'events':
+        entries = collect_event_uploads(paths, remote_base, logfiles_path)
+    else:
+        entries = collect_uploads(args.mode, args.days, paths, remote_base,
+                                  logfiles_path)
     if entries is None:
         return 0
     if not entries:

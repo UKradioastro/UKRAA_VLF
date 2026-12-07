@@ -23,6 +23,14 @@
 #   in <data>/alerts/alert-state.json so each flare alerts once per class
 #   letter; a failed send is retried on the next run.
 #
+#   With daylight_only = true, alert emails are only sent between local
+#   sunrise and sunset (read from the daily Sun file written by
+#   GetDataSun.py) - the VLF receiver cannot record a SID at night
+#   because the D-layer reflection disappears. daylight_margin_minutes
+#   widens (or, if negative, narrows) the window at both ends. Flares
+#   outside the window are recorded as suppressed, not queued for the
+#   morning. If the day's Sun data is missing the alert is sent anyway.
+#
 # Heartbeat:
 #   One daily health-check email, attempted once per UTC day at/after the
 #   configured hour, summarising the last 24 hours of flare activity and
@@ -50,24 +58,24 @@ import argparse
 import configparser
 import json
 import os
-import smtplib
 import sys
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
 from vlf_common import (CONFIG_FILE, TIME_FORMAT, load_aerials, load_paths,
-                        log_error, log_message, utc_now)
+                        log_error, log_message, parse_bool,
+                        parse_flare_class, utc_now)
+from vlf_mail import send_message
 
 SOURCE = 'EvaluateAlerts.py'
 
 ALERTS_FILE = os.path.join(os.path.dirname(CONFIG_FILE), 'alerts.ini')
 
-SMTP_TIMEOUT = 30           # seconds
 STATE_RETENTION_DAYS = 8    # matches the NOAA 7-day flare feed
 PLOT_STALE_MINUTES = 15     # rolling plots refresh every 5 minutes
 
-# GOES X-ray flare class letters: decade flux in W/m2 and severity rank
-LETTER_FLUX = {'A': 1e-8, 'B': 1e-7, 'C': 1e-6, 'M': 1e-5, 'X': 1e-4}
+# GOES X-ray flare class letters: severity rank (flux decades and the
+# class-string parser are shared via vlf_common.parse_flare_class)
 LETTER_RANK = {'A': 0, 'B': 1, 'C': 2, 'M': 3, 'X': 4}
 
 DEFAULT_THRESHOLD = 'C1.0'
@@ -78,26 +86,6 @@ DEFAULT_THRESHOLD = 'C1.0'
 # Configuration
 #
 # ==========================================================================================
-
-def parse_flare_class(text):
-    """Flare class string ("M2.5") -> (letter, flux W/m2), or None."""
-    text = (text or '').strip().upper()
-    if len(text) < 2 or text[0] not in LETTER_FLUX:
-        return None
-    try:
-        multiplier = float(text[1:])
-    except ValueError:
-        return None
-    if multiplier <= 0:
-        return None
-    return text[0], LETTER_FLUX[text[0]] * multiplier
-
-
-def parse_bool(text, fallback):
-    if text is None:
-        return fallback
-    return text.strip().lower() in ('1', 'true', 'yes', 'y', 'on')
-
 
 def load_settings(logfiles_path):
     """Return the alerts.ini settings with sensible defaults."""
@@ -126,8 +114,15 @@ def load_settings(logfiles_path):
     except ValueError:
         heartbeat_hour = 9
 
+    try:
+        daylight_margin = int(get('alerts', 'daylight_margin_minutes', '0'))
+    except ValueError:
+        daylight_margin = 0
+
     return {
         'email_enabled': parse_bool(get('alerts', 'email_enabled'), False),
+        'daylight_only': parse_bool(get('alerts', 'daylight_only'), False),
+        'daylight_margin_minutes': daylight_margin,
         'threshold_text': threshold_text.upper(),
         'threshold_letter': threshold[0],
         'threshold_flux': threshold[1],
@@ -215,6 +210,52 @@ def parse_time(text):
 
 # ==========================================================================================
 #
+# Daylight window (sunrise/sunset from GetDataSun.py)
+#
+# ==========================================================================================
+
+def read_sun_times(data_path, day):
+    """(sunrise, sunset) UTC datetimes from the daily Sun file, or None.
+
+    The file is written by GetDataSun.py as a single record:
+      yyyy-mm-dd hh:mm:ss,sunrise,yyyy-mm-dd hh:mm:ss,sunset
+    """
+    path = os.path.join(data_path, 'Sun', f'{day:%Y}',
+                        f'{day:%Y-%m}', f'{day:%Y-%m-%d}.csv')
+    try:
+        with open(path) as data_file:
+            fields = data_file.readline().strip().split(',')
+        if len(fields) < 4 or fields[1] != 'sunrise' or fields[3] != 'sunset':
+            return None
+        return parse_time(fields[0]), parse_time(fields[2])
+    except (OSError, ValueError):
+        return None
+
+
+def daylight_window(settings, data_path, now):
+    """Evaluate the daylight_only restriction: (in_window, reason_text).
+
+    in_window is True when alert emails may be sent now. reason_text
+    explains a suppression, or notes missing Sun data when sending
+    proceeds anyway (fail open - better a surplus alert than a lost one).
+    """
+    if not settings['daylight_only']:
+        return True, ''
+    times = read_sun_times(data_path, now.date())
+    if times is None:
+        return True, ('no sunrise/sunset data for today - '
+                      'daylight_only not applied')
+    sunrise, sunset = times
+    margin = timedelta(minutes=settings['daylight_margin_minutes'])
+    if sunrise - margin <= now <= sunset + margin:
+        return True, ''
+    return False, (f'outside the daylight window '
+                   f'{sunrise - margin:%H:%M}-{sunset + margin:%H:%M} UTC '
+                   f'(daylight_only = true in alerts.ini)')
+
+
+# ==========================================================================================
+#
 # Alert state
 #
 # ==========================================================================================
@@ -296,27 +337,7 @@ def send_email(settings, subject, body, attachments, to_override=''):
         except OSError:
             continue
 
-    try:
-        if settings['smtp_ssl']:
-            with smtplib.SMTP_SSL(settings['smtp_host'],
-                                  settings['smtp_port'],
-                                  timeout=SMTP_TIMEOUT) as server:
-                if settings['smtp_user']:
-                    server.login(settings['smtp_user'],
-                                 settings['smtp_password'])
-                server.send_message(message)
-        else:
-            with smtplib.SMTP(settings['smtp_host'], settings['smtp_port'],
-                              timeout=SMTP_TIMEOUT) as server:
-                if settings['smtp_starttls']:
-                    server.starttls()
-                if settings['smtp_user']:
-                    server.login(settings['smtp_user'],
-                                 settings['smtp_password'])
-                server.send_message(message)
-    except Exception as error:
-        return False, str(error)
-    return True, ''
+    return send_message(settings, message)
 
 
 def station_summary(stations):
@@ -431,12 +452,13 @@ def build_heartbeat_email(settings, stations, flares, temp_path, now):
 #
 # ==========================================================================================
 
-def evaluate_flares(settings, state, flares, stations, temp_path,
-                    logfiles_path):
+def evaluate_flares(settings, state, flares, stations, data_path, temp_path,
+                    logfiles_path, now):
     """Send an alert for each flare newly at/above the threshold, or newly
     upgraded to a higher class letter than previously alerted."""
     attachments = (attachment_paths(temp_path, stations)
                    if settings['email_attach_plot'] else [])
+    in_daylight, daylight_reason = daylight_window(settings, data_path, now)
 
     for flare in flares:
         current = flare_current_class(flare)
@@ -464,6 +486,18 @@ def evaluate_flares(settings, state, flares, stations, temp_path,
                         f'(email_enabled = false in alerts.ini)')
             continue
 
+        if not in_daylight:
+            # Record the flare so it is not alerted after sunrise either -
+            # a night-time flare cannot have been recorded by the receiver
+            state['flares'][flare['begin']] = {
+                'letter': letter, 'class': class_text,
+                'suppressed_utc': f'{utc_now():{TIME_FORMAT}}',
+            }
+            log_message(logfiles_path, SOURCE,
+                        f'Alert email suppressed for {class_text} flare '
+                        f'beginning {flare["begin"]} - {daylight_reason}')
+            continue
+
         subject, body = build_alert_email(flare, class_text, previous_class,
                                           settings, stations)
         success, error_text = send_email(settings, subject, body, attachments)
@@ -472,9 +506,10 @@ def evaluate_flares(settings, state, flares, stations, temp_path,
                 'letter': letter, 'class': class_text,
                 'sent_utc': f'{utc_now():{TIME_FORMAT}}',
             }
+            note = f' ({daylight_reason})' if daylight_reason else ''
             log_message(logfiles_path, SOURCE,
                         f'Alert email sent for {class_text} flare '
-                        f'beginning {flare["begin"]}')
+                        f'beginning {flare["begin"]}{note}')
         else:
             # Leave the state unchanged so the send is retried next run
             log_error(logfiles_path, SOURCE,
@@ -588,8 +623,8 @@ def main():
     state_path = state_file(data_path)
     state = load_state(state_path)
 
-    evaluate_flares(settings, state, flares, stations, temp_path,
-                    logfiles_path)
+    evaluate_flares(settings, state, flares, stations, data_path, temp_path,
+                    logfiles_path, now)
     maybe_send_heartbeat(settings, state, flares, stations, temp_path,
                          logfiles_path, now)
     prune_state(state, now)

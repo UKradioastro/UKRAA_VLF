@@ -2,9 +2,9 @@
 ; Copy to /home/pi/UKRAA-VLF/config/remote-upload.ini and adjust as required.
 ;
 ; Used by scripts/UploadDataWWW.py (run from cron) to upload the plot
-; images and the plots.json manifest to an external web site by FTP.
-; While enabled = false (or this file is absent) the upload script does
-; nothing, so the cron entries can stay in place.
+; images and the plots.json/events.json manifests to an external web
+; site by FTP. While enabled = false (or this file is absent) the upload
+; script does nothing, so the cron entries can stay in place.
 ;
 ; The remote layout mirrors the local temp folder, so the same
 ; WWW/index.html works unchanged on the remote site - upload index.html
@@ -12,6 +12,8 @@
 ;   <directory>/temp/plots.json
 ;   <directory>/temp/rolling/day|3day|7day/<frequency_hz>.png
 ;   <directory>/temp/periods/yesterday|3day|7day/<frequency_hz>.png
+;   <directory>/temp/events.json
+;   <directory>/temp/events/YYYY-MM/<CALLSIGN>-YYYY-MM-DD-HHMM.png
 ;
 ; [ftp]
 ;   enabled         : master switch for the remote uploads. Leave false

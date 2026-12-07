@@ -32,6 +32,7 @@ This software was written to suit a specific set-up; feel free to use as you see
 - [Optional 3-day and 7-day plots](#optional-3-day-and-7-day-plots)
 - [Optional flare alert Emails](#optional-flare-alert-emails)
 - [Optional Remote FTP upload](#optional-remote-ftp-upload)
+- [Optional BAA SID monthly report](#optional-baa-sid-monthly-report)
 - [Updating the software](#updating-the-software)
 - [Publishing a release](#publishing-a-release)
 - [License](#license)
@@ -227,6 +228,8 @@ A number of plots are produced with gnuplot:
 
 Dated copies of the daily plots are kept in a **plots/** archive.
 
+The installer also guards the WiFi connection, which on a Pi Zero 2W can drop out and stay dead until the Pi is power-cycled: WiFi power saving (the usual trigger) is switched off, and a watchdog cron job pings the router every 5 minutes - if the connection is lost it bounces the WiFi interface, and if that still doesn't bring it back it reboots the Pi as a last resort (at most once an hour), so a headless Pi recovers on its own.
+
 A simple web server and web page is set up on your RPi, so that you can view your VLF results on your desktop PC and/or smart phone when connected to your home network. To access the webpage, see the [VLF webpage](#vlf-webpage) section for details.
 
 ### Things it can do with selectable options
@@ -245,6 +248,11 @@ These are configurable through the `alerts.ini` file, see the [Optional flare al
 There is the option of uploading all generated plots to an externally hosted webpage.
 
 This is configurable through the `remote-upload.ini` file, see the [Optional Remote FTP upload](#optional-remote-ftp-upload) section for details.
+
+#### BAA SID monthly report
+There is the option of automatic detection of candidate SID events (start, peak, end and importance measured from the receiver data around each NOAA flare), with a review workflow and a monthly report for submission to the British Astronomical Association Radio Astronomy Group.
+
+This is configurable through the `baa-report.ini` file, see the [Optional BAA SID monthly report](#optional-baa-sid-monthly-report) section for details.
 
 [Back to Contents...](#contents)
 
@@ -354,6 +362,15 @@ Each plot section also has its own overlay switches (all true/false):
 * `xray` - NOAA GOES X-ray flux overlay (red, right-hand axis)
 * `flares` - solar flare begin/end markers with class labels (defaults off on the 7-day plot, which a week of C-class markers would swamp)
 
+Each section may also set `min_flare_class` - a GOES class string naming the smallest flare to mark, e.g.
+
+```ini
+[rolling]
+min_flare_class = C1.0
+```
+
+hides the B-class markers that make an active day busy. Leave it empty (or omit it) to mark every flare. This only affects the plot markers - the flare alert emails (alerts.ini) and SID event detection (baa-report.ini) have their own thresholds.
+
 [Back to Contents...](#contents)
 
 &nbsp;
@@ -374,6 +391,8 @@ Should the user wish to receive flare alert emails, fill in the SMTP and recipie
 [alerts]
 email_enabled = true
 flare_threshold = C1.0
+daylight_only = false
+daylight_margin_minutes = 0
 
 [smtp]
 host = smtp.example.com
@@ -393,6 +412,7 @@ Notes:
 
 * `flare_threshold` is the minimum GOES X-ray flare class that triggers an alert - letter + number, e.g. `C1.0`, `C5.0`, `M1.0`, `X1.0`. The letter sets the decade (A=1e-8, B=1e-7, C=1e-6, M=1e-5, X=1e-4 W/m2) and the number multiplies it, so `M2.5` = 2.5e-5.
 * A follow-up email is sent if NOAA later upgrades a flare to a higher class letter (e.g. M -> X).
+* With `daylight_only = true`, flare alert emails are only sent between local sunrise and sunset (UTC, from the daily Sun data fetched by `GetDataSun.py` - requires the `[location]` latitude/longitude in `user.ini`). The VLF receiver cannot record a SID at night because the D-layer reflection disappears, so night-time flares are logged as suppressed and not emailed later. `daylight_margin_minutes` widens the window by that many minutes before sunrise and after sunset (a negative value narrows it). If the day's Sun data is missing, the alert is sent anyway. The daily heartbeat email is not affected.
 * `to` takes a comma-separated list for multiple recipients.
 * With `attach_plot = true` the current rolling plot (one per configured station) is attached to the email.
 * The `[web] url` setting is included as a link in the emails (blank = omitted).
@@ -466,8 +486,9 @@ tls = false
 Behaviour:
 
 * The rolling 24-hour plots and the `plots.json` manifest are uploaded every 5 minutes; the 3/7-day rolling plots hourly; the yesterday/3-day/7-day complete-days plots daily - each shortly after the matching plot job.
+* When BAA SID reporting is configured (see the [Optional BAA SID monthly report](#optional-baa-sid-monthly-report) section), the candidate SID event review plots and the `events.json` manifest are uploaded daily shortly after `ExtractSIDEvents.py`, so the remote page shows the same **CANDIDATE SID EVENTS** section as the intranet page. After reviewing candidates (or running `ReportSIDMonth.py`), run the `events` upload manually to refresh the remote page straight away.
 * The remote layout mirrors the local temp folder (`<directory>/temp/...`), so the same **WWW/index.html** works unchanged on the remote site - upload **index.html** and the **WWW/images** folder into `<directory>` once, manually.
-* `plots.json` is uploaded last, so the remote page never references an image that is not there yet.
+* `plots.json` and `events.json` are uploaded last, so the remote page never references an image that is not there yet.
 * Set `tls = true` for explicit FTPS (FTP over TLS) if your host supports it - it encrypts the password and the transfers.
 * Remote upload failures are non-blocking and do not affect local recording or publishing.
 
@@ -476,7 +497,91 @@ Manual test commands:
 ```
 /usr/bin/python3 ~/UKRAA_VLF/scripts/UploadDataWWW.py rolling
 /usr/bin/python3 ~/UKRAA_VLF/scripts/UploadDataWWW.py periods
+/usr/bin/python3 ~/UKRAA_VLF/scripts/UploadDataWWW.py events
 ```
+
+[Back to Contents...](#contents)
+
+&nbsp;
+
+---
+
+&nbsp;
+<!-- =============================================================================== -->
+## Optional BAA SID monthly report
+
+Within the **~/UKRAA_VLF/config** folder there is a file named **baa-report.ini**.
+
+The British Astronomical Association Radio Astronomy Group (BAA RAG) collects monthly VLF SID (Sudden Ionospheric Disturbance) observations in a five-field table: day, flare class, SID start, peak and end times (UTC) and an importance rating. The software can prepare this report in three stages: automatic daily candidate detection, observer review, and report generation/emailing. Reports are **never sent automatically** - submission is always a deliberate, manual act.
+
+First fill in your details in `baa-report.ini`:
+
+```ini
+[observer]
+name = Your Name
+baa_member_no =
+equipment = UKRAA VLF receiver, loop aerial, ADC Pi, Raspberry Pi
+
+[report]
+coordinator_email =
+cc_self = true
+send_enabled = false
+```
+
+Your location comes from `user.ini` and the transmitter callsign/frequency from `aerials.ini`, so they are not repeated here. Emailing uses the `[smtp]` server settings in `alerts.ini` (shared with the flare alert emails).
+
+### 1. Automatic candidate detection (daily, from cron)
+
+Each night (00:40 UTC) **ExtractSIDEvents.py** examines yesterday's data for every configured station. Each NOAA GOES X-ray flare that began between sunrise and sunset (and outside the transmitter's off-air window) defines a candidate window, and within it the SID **start, peak and end are measured from the receiver data** - the NOAA times are context only:
+
+* the baseline level and noise come from the quiet period before the flare
+* the peak is the largest departure from the baseline, so inverted (negative) SIDs are detected too
+* an end that cannot be measured (signal still disturbed at the window end, sunset, the next flare) is recorded as `?` with an unassigned importance of `-` - it is never invented
+* the importance rating follows the duration-based SID scale: `1-` under 19 minutes, `1` 19-25, `1+` 26-32, `2` 33-45, `2+` 46-85, `3` 86-125 and `3+` over 125 minutes
+
+Detection sensitivity can be tuned in the `[detection]` section of `baa-report.ini`. Each detected event is appended as a `candidate` row to the monthly candidates file:
+
+```
+~/UKRAA_VLF/data/SID_events/<CALLSIGN>/YYYY/YYYY-MM.csv
+```
+
+and a review plot of the event (receiver trace, X-ray flux, flare markers and the estimated start/peak/end) is saved to the plots archive (`plots/<CALLSIGN>/events/...`) and to the RPi's web server. The intranet page (`http://<your-pi>.local`) gains a **CANDIDATE SID EVENTS** section - a table per station of the recent events (current and previous month) with their times, importance, review status and a link to each event plot, driven by a `temp/events.json` manifest that is refreshed by the nightly extraction and by `ReportSIDMonth.py`, so your review edits show up on the page. A **Minimum GOES flare class** box above the tables filters the events on the page (e.g. enter `M4.0` to inspect only events of class M4.0 and above; empty shows all) - it works the same on the remote copy of the page, and the choice is remembered by the browser. The section (and its navbar entry) stays hidden until there are events.
+
+A day can be reprocessed at any time (reviewed rows are never touched):
+
+```
+/usr/bin/python3 ~/UKRAA_VLF/scripts/ExtractSIDEvents.py --date 2026-05-12
+```
+
+### 2. Review the month's candidates
+
+Open the monthly candidates CSV in a text editor or spreadsheet, with the **CANDIDATE SID EVENTS** section of the intranet page (or the plots under `temp/events/`) alongside. For each row, compare the automatic estimates (`est_*` columns) with the event plot, then:
+
+* enter corrected times in the `obs_start` / `obs_peak` / `obs_end` columns where needed (leave them blank to accept the estimates; use `?` for an end you cannot measure)
+* set `status` to `reviewed` to include the event in the report, or `rejected` to dismiss it (interference, transmitter drop-out, etc.)
+* `notes` is yours to use; the `est_*` columns are the original estimates and are kept for traceability
+
+The importance is recalculated from your final start/end times, so you normally leave `obs_importance` blank; fill it in only to override the duration scale.
+
+### 3. Produce (and email) the report
+
+After reviewing, generate the report (by default for last month, one report per configured station):
+
+```
+/usr/bin/python3 ~/UKRAA_VLF/scripts/ReportSIDMonth.py
+/usr/bin/python3 ~/UKRAA_VLF/scripts/ReportSIDMonth.py --month 2026-05 --callsign DHO38
+```
+
+Only `reviewed` rows are included - any rows still in the `candidate` status are listed as a warning and excluded. The report (your observer/station details followed by the day/class/start/peak/end/importance table) is printed to the screen and written to:
+
+```
+~/UKRAA_VLF/data/SID_events/<CALLSIGN>/YYYY/BAA_<CALLSIGN>_YYYY-MM.csv
+```
+
+A month with no reviewed events still produces a nil return. To email the report CSV directly from the RPi, add:
+
+* `--email-self` - send it to the `[email]` "to" list in `alerts.ini`, e.g. to finish it off on your PC
+* `--email` - send it to the `coordinator_email`; as a safety measure this refuses to send until `send_enabled = true` is set in `baa-report.ini`
 
 [Back to Contents...](#contents)
 

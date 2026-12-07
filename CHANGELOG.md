@@ -5,6 +5,105 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses calendar versioning in the format `YYYY.MM.patch`.
 
+## [2026.12.0] - 2026-12-07
+
+### Added
+
+- Minimum GOES flare class filter on the "CANDIDATE SID EVENTS" section
+  of `WWW/index.html`: a text box above the events tables (e.g. enter
+  `M4.0` to inspect only events of class M4.0 and above; a bare letter
+  means x1.0; empty shows all). The filter runs in the browser against
+  the `temp/events.json` manifest, so it works identically on the
+  intranet page and on an externally hosted copy of the page (re-upload
+  `index.html` to the remote site to get it there), and the choice is
+  remembered by the browser (localStorage). Events without a GOES class
+  are hidden while a filter is set, and a status line shows how many of
+  the events are displayed.
+- `events` mode in `scripts/UploadDataWWW.py`: uploads the candidate SID
+  event review plots (`temp/events/YYYY-MM/*.png`) and the
+  `temp/events.json` manifest to the remote FTP site, so the "CANDIDATE
+  SID EVENTS" section of the web page shows the same data on an
+  externally hosted copy of `WWW/index.html` as on the intranet page.
+  Previously only the plots and `plots.json` were uploaded, so the
+  remote events section stayed empty/stale. Runs from a new cron entry
+  daily at 00:50 UTC (after `ExtractSIDEvents.py`); run it manually
+  after reviewing candidates or running `ReportSIDMonth.py` to refresh
+  the remote page straight away. Does nothing until remote upload is
+  enabled in `config/remote-upload.ini`, and exits quietly while
+  `temp/events.json` does not exist (BAA SID reporting not configured).
+  Re-run `install/install.sh` (or add the cron entry from
+  `install/crontabVLF.cron`) on an existing installation to enable it.
+- `daylight_only` (and `daylight_margin_minutes`) keys in the `[alerts]`
+  section of `config/alerts.ini`: when enabled, flare alert emails are
+  only sent between local sunrise and sunset (UTC, from the daily Sun
+  data fetched by `GetDataSun.py`) - a SID cannot be recorded at night
+  because the D-layer reflection disappears. Night-time flares are
+  logged as suppressed, not emailed after sunrise; if the day's Sun data
+  is missing the alert is sent anyway. The margin widens (or, if
+  negative, narrows) the window at both ends. Defaults to false - the
+  original alert-at-any-time behaviour. The daily heartbeat email is
+  unaffected.
+- WiFi watchdog for headless Pis - the Pi Zero 2W's WiFi can drop out
+  and stay dead until the Pi is power-cycled, leaving it collecting data
+  but unreachable and not uploading. `install/install.sh` now disables
+  WiFi power saving (the usual trigger; via NetworkManager configuration,
+  or a systemd oneshot unit on older OS releases) and installs a watchdog
+  cron job, `scripts/checkNetwork.sh` (every 5 minutes), that pings the
+  default gateway: on repeated failure it bounces the WiFi interface and,
+  if connectivity still does not return, reboots the Pi as a last resort
+  (at most once an hour, so a router/broadband outage cannot cause a
+  reboot loop). The watchdog's passwordless sudo for ip/iw/reboot is set
+  up in `/etc/sudoers.d/ukraa-vlf`. Re-run `install/install.sh` on an
+  existing installation to enable it.
+- `min_flare_class` key in each `config/plots.ini` section: only mark
+  solar flares whose peak reaches the given GOES class (e.g. `C1.0`
+  hides the B-class markers that make an active day busy). Empty or
+  absent marks every flare, the original behaviour. Affects the plot
+  markers only - alert emails and SID detection keep their own
+  thresholds.
+- BAA Radio Astronomy Group SID monthly reporting (see the "Optional BAA
+  SID monthly report" section of the README):
+  - `scripts/ExtractSIDEvents.py` + `scripts/PlotSIDEvent.gp`: daily cron
+    job (00:40 UTC) that measures candidate SID start/peak/end times and
+    the duration-based importance rating from the receiver data around
+    each daytime NOAA GOES X-ray flare (inverted SIDs included; an
+    unmeasurable end is recorded as `?`/`-`, never invented), appends
+    them as reviewable `candidate` rows to
+    `data/SID_events/<CALLSIGN>/YYYY/YYYY-MM.csv` and saves a review plot
+    per event to `plots/<CALLSIGN>/events/...` and `<temp>/events/...`
+    (browsable on the intranet page's server). Detection is tunable in
+    `config/baa-report.ini`; reviewed rows are never modified when a day
+    is reprocessed (`--date YYYY-MM-DD`).
+  - `scripts/ReportSIDMonth.py`: manual monthly report generator -
+    includes only observer-`reviewed` events (observer obs_* corrections
+    override the estimates; importance is recalculated from the final
+    times), writes the BAA five-field table (Day, Class, Start, Peak,
+    End, Importance, all UTC) with the observer/station details to
+    `data/SID_events/<CALLSIGN>/YYYY/BAA_<CALLSIGN>_YYYY-MM.csv`, and can
+    email it from the RPi (`--email-self` for a draft to yourself;
+    `--email` to the coordinator, guarded by `send_enabled` in
+    `baa-report.ini`). Reports are never sent automatically.
+  - `install/baa-report.ini.example`: observer details, coordinator
+    email/safety switch and detection tuning (installed by install.sh as
+    `config/baa-report.ini`, kept on re-run/upgrade).
+  - `scripts/vlf_sid.py`: shared helpers (baa-report.ini loading, the SID
+    importance scale, candidates CSV handling, the events.json manifest).
+  - `WWW/index.html`: new "CANDIDATE SID EVENTS" section (with navbar
+    entry) showing the recent candidate events per station - times,
+    importance, review status and a link to each event plot - from the
+    `temp/events.json` manifest refreshed by ExtractSIDEvents.py and
+    ReportSIDMonth.py. Hidden until events exist (and on remote sites,
+    where the manifest is not uploaded).
+- `scripts/vlf_mail.py`: shared outgoing-email helpers (the `[smtp]` /
+  `[email]` settings from `alerts.ini`, message sending, attachments);
+  `EvaluateAlerts.py` now uses it, so the SMTP server is configured once
+  for both the flare alerts and the SID reports.
+
+### Changed
+
+- `scripts/vlf_common.py`: added the shared `parse_bool` helper
+  (moved from `EvaluateAlerts.py`).
+
 ## [2026.11.0] - 2026-11-23
 
 ### Added

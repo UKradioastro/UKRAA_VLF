@@ -33,6 +33,13 @@
 # (alert-only to logerror.log; recovery is handled by systemd) - every 10 minutes
 7-59/10 * * * * /usr/bin/python3 /home/pi/UKRAA-VLF/scripts/CheckDataAerial.py >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1
 
+# cron entry to watch network connectivity and recover a dropped WiFi
+# connection - the Pi Zero 2W's WiFi can die and stay dead until a power
+# cycle. Pings the gateway; on repeated failure bounces the WiFi interface,
+# and reboots the Pi as a last resort (see scripts/checkNetwork.sh) -
+# every 5 minutes, offset clear of the data fetches
+1-59/5 * * * * /bin/bash /home/pi/UKRAA-VLF/scripts/checkNetwork.sh >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1
+
 # cron entry to manage (rotate/trim) logfiles - Sunday 00:30 each week
 30 00 * * 00 /bin/bash /home/pi/UKRAA-VLF/scripts/manageLogfiles.sh >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1
 
@@ -60,6 +67,16 @@
 34 00 * * * /usr/bin/python3 /home/pi/UKRAA-VLF/scripts/PlotDataPeriod.py --days 7 >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1
 
 # ------------------------------------------------------------------------------------------
+# BAA SID reporting
+# ------------------------------------------------------------------------------------------
+
+# cron entry to extract yesterday's candidate SID events for the monthly
+# BAA report (see config/baa-report.ini) - daily at 00:40 UTC, after the
+# yesterday plots. The monthly report itself (ReportSIDMonth.py) is run
+# manually after the candidates have been reviewed.
+40 00 * * * /usr/bin/python3 /home/pi/UKRAA-VLF/scripts/ExtractSIDEvents.py >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1
+
+# ------------------------------------------------------------------------------------------
 # Alerting
 # ------------------------------------------------------------------------------------------
 
@@ -72,9 +89,10 @@
 # Publishing
 # ------------------------------------------------------------------------------------------
 
-# cron entries to upload the plots and plots.json manifest to an external
-# web site by FTP, configured in config/remote-upload.ini (the entries do
-# nothing until enabled there - see install/remote-upload.ini.example).
+# cron entries to upload the plots and the plots.json/events.json
+# manifests to an external web site by FTP, configured in
+# config/remote-upload.ini (the entries do nothing until enabled there -
+# see install/remote-upload.ini.example).
 # Upload index.html and WWW/images to the remote site once, manually.
 
 # rolling 24-hour plots - every 5 minutes, offset 2 minutes after the
@@ -89,3 +107,9 @@
 # midnight-aligned yesterday/3-day/7-day plots - daily at 00:45 UTC,
 # after the yesterday and period plot jobs
 45 00 * * * /usr/bin/python3 /home/pi/UKRAA-VLF/scripts/UploadDataWWW.py periods >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1
+
+# candidate SID event review plots and events.json manifest (when BAA
+# SID reporting is configured - see config/baa-report.ini) - daily at
+# 00:50 UTC, after ExtractSIDEvents.py. Run manually after reviewing
+# candidates and running ReportSIDMonth.py to refresh the remote page.
+50 00 * * * /usr/bin/python3 /home/pi/UKRAA-VLF/scripts/UploadDataWWW.py events >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1

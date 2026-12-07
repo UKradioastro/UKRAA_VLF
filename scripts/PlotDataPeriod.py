@@ -20,6 +20,13 @@
 # Intended to be run from cron once a day shortly after midnight UTC,
 # after the yesterday plots.
 #
+# A past period can be (re)plotted with --date YYYY-MM-DD, naming the LAST
+# complete day of the period (the date the archive copy is stamped with) -
+# useful to backfill the plots archive from historic data. A --date run
+# writes ONLY the date-stamped archive plot: the current plot in the temp
+# folder and the plots.json manifest used by the intranet web page are
+# left untouched.
+#
 # One plot is created per station configured in config/aerials.ini.
 # While no stations are configured, a single X-ray only plot is produced
 # instead. Missing data files are tolerated - the plot simply omits that
@@ -89,12 +96,24 @@ def parse_args():
                         default=3,
                         help='period length in complete days (default 3; '
                              'each must be enabled in plots.ini)')
+    parser.add_argument('--date', metavar='YYYY-MM-DD',
+                        help='last complete day of the period instead of '
+                             'yesterday - writes only the date-stamped '
+                             'archive plot (use to backfill the archive)')
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
     window = WINDOWS[args.days]
+    backfill = args.date is not None
+    if backfill:
+        try:
+            last_day = datetime.strptime(args.date, '%Y-%m-%d').date()
+        except ValueError:
+            print(f'Bad --date value (expected YYYY-MM-DD): {args.date}',
+                  file=sys.stderr)
+            return 1
 
     paths = load_paths()
     logfiles_path = paths['logfiles']
@@ -108,12 +127,18 @@ def main():
         return 0
 
     log_message(logfiles_path, SOURCE,
+                f'Started archive {window["label"]} plot backfill for '
+                f'{last_day:%Y-%m-%d}' if backfill else
                 f'Started static {window["label"]} plots')
 
     # Complete UTC days: midnight <args.days> days ago to last midnight;
     # the archive copies are stamped with the last complete day
-    end = datetime.combine(utc_now().date(), datetime.min.time(),
-                           tzinfo=timezone.utc)
+    if backfill:
+        end = datetime.combine(last_day + timedelta(days=1),
+                               datetime.min.time(), tzinfo=timezone.utc)
+    else:
+        end = datetime.combine(utc_now().date(), datetime.min.time(),
+                               tzinfo=timezone.utc)
     start = end - timedelta(days=args.days)
     days = [start.date() + timedelta(days=offset)
             for offset in range(args.days)]
@@ -121,7 +146,8 @@ def main():
 
     output_folder = os.path.join(paths['temp'], 'periods', window['section'])
     plots_path = paths['plots']
-    os.makedirs(output_folder, exist_ok=True)
+    if not backfill:
+        os.makedirs(output_folder, exist_ok=True)
 
     # Night shading, sunrise/sunset marks and flare markers, clipped to
     # the window, plus the per-day data files that exist
@@ -138,6 +164,8 @@ def main():
     created = 0
     for station in stations or [None]:
         subtitle = window['subtitle'].format(start=start, end=end)
+        if backfill:
+            subtitle = subtitle.replace(' - updated daily', '')
         assigns = [
             f"StartTime='{start:{TIME_FORMAT}}'",
             f"EndTime='{end:{TIME_FORMAT}}'",
@@ -177,13 +205,21 @@ def main():
         if xray_files:
             have_data = True
 
-        output_label = f'periods/{window["section"]}/{output_name}'
+        output_label = (f'{station_folder}/{window["section"]} archive plot '
+                        f'for {last_day:%Y-%m-%d}' if backfill else
+                        f'periods/{window["section"]}/{output_name}')
         if not have_data:
             log_error(logfiles_path, SOURCE,
                       f'No data available for {output_label} - plot skipped')
             continue
 
-        output_path = os.path.join(output_folder, output_name)
+        if backfill:
+            # Archive copy only - leave the current plot and manifest alone
+            output_path = plot_archive_path(plots_path, station_folder,
+                                            window['section'], last_day,
+                                            stem)
+        else:
+            output_path = os.path.join(output_folder, output_name)
         assigns.append(f"OutputFile='{gp_path(output_path)}'")
         assigns.append(f"GraphTitle='{title}'")
 
@@ -191,27 +227,34 @@ def main():
                            output_label):
             continue
 
-        archive_path = plot_archive_path(plots_path, station_folder,
-                                         window['section'], last_day, stem)
-        try:
-            shutil.copyfile(output_path, archive_path)
-        except OSError as error:
-            log_error(logfiles_path, SOURCE,
-                      f'Failed to archive {output_label} to '
-                      f'{archive_path}: {error}')
-            archive_path = None
+        archive_path = None
+        if not backfill:
+            archive_path = plot_archive_path(plots_path, station_folder,
+                                             window['section'], last_day,
+                                             stem)
+            try:
+                shutil.copyfile(output_path, archive_path)
+            except OSError as error:
+                log_error(logfiles_path, SOURCE,
+                          f'Failed to archive {output_label} to '
+                          f'{archive_path}: {error}')
+                archive_path = None
         created += 1
         log_message(logfiles_path, SOURCE,
                     f'Created {output_path}'
                     + (f' and {archive_path}' if archive_path else ''))
 
-    try:
-        write_plot_manifest(paths['temp'], stations)
-    except OSError as error:
-        log_error(logfiles_path, SOURCE,
-                  f'Failed to write plots.json manifest: {error}')
+    if not backfill:
+        try:
+            write_plot_manifest(paths['temp'], stations)
+        except OSError as error:
+            log_error(logfiles_path, SOURCE,
+                      f'Failed to write plots.json manifest: {error}')
 
     log_message(logfiles_path, SOURCE,
+                f'Completed archive {window["label"]} plot backfill for '
+                f'{last_day:%Y-%m-%d} - {created} plot(s) created'
+                if backfill else
                 f'Completed static {window["label"]} plots - '
                 f'{created} plot(s) created')
     return 0 if created else 1
