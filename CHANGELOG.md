@@ -9,6 +9,16 @@ This project uses calendar versioning in the format `YYYY.MM.patch`.
 
 ### Added
 
+- Minimum GOES flare class filter on the "CANDIDATE SID EVENTS" section
+  of `WWW/index.html`: a text box above the events tables (e.g. enter
+  `M4.0` to inspect only events of class M4.0 and above; a bare letter
+  means x1.0; empty shows all). The filter runs in the browser against
+  the `temp/events.json` manifest, so it works identically on the
+  intranet page and on an externally hosted copy of the page (re-upload
+  `index.html` to the remote site to get it there), and the choice is
+  remembered by the browser (localStorage). Events without a GOES class
+  are hidden while a filter is set, and a status line shows how many of
+  the events are displayed.
 - `events` mode in `scripts/UploadDataWWW.py`: uploads the candidate SID
   event review plots (`temp/events/YYYY-MM/*.png`) and the
   `temp/events.json` manifest to the remote FTP site, so the "CANDIDATE

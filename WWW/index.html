@@ -162,6 +162,11 @@ body {font-family: "Lato", sans-serif}
       <h2 class="w3-wide">CANDIDATE SID EVENTS</h2>
       <p class="w3-center">Automatically detected SID events awaiting review for the monthly BAA Radio Astronomy Group report</p>
       <p class="w3-small w3-center">Times are the observer's corrections where entered, otherwise the automatic estimates (UTC). Review by editing the monthly candidates CSV under <b>data/SID_events/</b> - see the README.</p>
+      <p class="w3-center">
+        <label for="eventClassFilter"><b>Minimum GOES flare class:</b></label>
+        <input id="eventClassFilter" type="text" size="7" maxlength="6" placeholder="e.g. M4.0" autocomplete="off">
+        <span id="eventClassFilterStatus" class="w3-small"></span>
+      </p>
       <div id="eventsContent"></div>
     </div>
   </div>
@@ -456,6 +461,27 @@ function refreshPageData() {
 
 var EVENT_COLUMNS = ["Date", "Flare", "Class", "Start", "Peak", "End", "Importance", "Status", "Notes", "Plot"];
 
+// GOES X-ray flare class letters: decade flux in W/m2 (matches
+// vlf_common.LETTER_FLUX). The minimum-class filter box above the
+// events tables hides events below the entered class (e.g. "M4.0";
+// a bare letter means x1.0). The choice is remembered in localStorage.
+var LETTER_FLUX = {A: 1e-8, B: 1e-7, C: 1e-6, M: 1e-5, X: 1e-4};
+var CLASS_FILTER_KEY = "vlfEventClassFilter";
+var lastEventsManifest = null;
+
+function parseFlareClass(text) {
+  // Flare class string ("M2.5", or a bare letter) -> flux W/m2, or null
+  text = (text || "").trim().toUpperCase();
+  if (!text || !(text.charAt(0) in LETTER_FLUX)) {
+    return null;
+  }
+  var multiplier = text.length > 1 ? Number(text.slice(1)) : 1;
+  if (!Number.isFinite(multiplier) || multiplier <= 0) {
+    return null;
+  }
+  return LETTER_FLUX[text.charAt(0)] * multiplier;
+}
+
 function setEventsVisibility(isVisible) {
   var displayValue = isVisible ? "block" : "none";
   document.getElementById("events").style.display = displayValue;
@@ -496,11 +522,18 @@ function buildEventRow(event, timestamp) {
 }
 
 function renderEvents(manifest) {
+  lastEventsManifest = manifest;
   var container = document.getElementById("eventsContent");
   container.innerHTML = "";
   var timestamp = Date.now();
   var stations = Array.isArray(manifest.stations) ? manifest.stations : [];
   var anyEvents = false;
+
+  var filterText = document.getElementById("eventClassFilter").value.trim();
+  var minFlux = parseFlareClass(filterText);
+  var filterActive = minFlux !== null;
+  var totalEvents = 0;
+  var shownEvents = 0;
 
   stations.forEach(function(station) {
     var events = Array.isArray(station.events) ? station.events : [];
@@ -508,6 +541,18 @@ function renderEvents(manifest) {
       return;
     }
     anyEvents = true;
+    totalEvents += events.length;
+
+    var visibleEvents = filterActive
+      ? events.filter(function(event) {
+          var flux = parseFlareClass(event.goes_class);
+          return flux !== null && flux >= minFlux;
+        })
+      : events;
+    shownEvents += visibleEvents.length;
+    if (visibleEvents.length === 0) {
+      return;
+    }
 
     var title = document.createElement("h3");
     title.className = "plot-title";
@@ -523,11 +568,30 @@ function renderEvents(manifest) {
       head.appendChild(cell);
     });
     table.appendChild(head);
-    events.forEach(function(event) {
+    visibleEvents.forEach(function(event) {
       table.appendChild(buildEventRow(event, timestamp));
     });
     container.appendChild(table);
   });
+
+  var status = document.getElementById("eventClassFilterStatus");
+  if (filterText && !filterActive) {
+    status.textContent = "Unrecognised class (use e.g. M4.0) - showing all "
+      + totalEvents + " events";
+  } else if (filterActive) {
+    status.textContent = "Showing " + shownEvents + " of " + totalEvents
+      + " events (events without a GOES class are hidden)";
+  } else {
+    status.textContent = "";
+  }
+
+  if (anyEvents && filterActive && shownEvents === 0) {
+    var placeholder = document.createElement("div");
+    placeholder.className = "plot-placeholder";
+    placeholder.textContent = "No events at or above "
+      + filterText.toUpperCase() + ".";
+    container.appendChild(placeholder);
+  }
 
   setEventsVisibility(anyEvents);
 }
@@ -545,6 +609,21 @@ function refreshEvents() {
       setEventsVisibility(false);
     });
 }
+
+(function initEventClassFilter() {
+  var input = document.getElementById("eventClassFilter");
+  try {
+    input.value = localStorage.getItem(CLASS_FILTER_KEY) || "";
+  } catch (error) { /* localStorage unavailable - start empty */ }
+  input.addEventListener("input", function() {
+    try {
+      localStorage.setItem(CLASS_FILTER_KEY, input.value);
+    } catch (error) { /* localStorage unavailable - not remembered */ }
+    if (lastEventsManifest) {
+      renderEvents(lastEventsManifest);
+    }
+  });
+})();
 
 refreshPageData();
 setInterval(refreshPageData, 300000);
