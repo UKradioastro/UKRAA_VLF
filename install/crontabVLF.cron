@@ -89,9 +89,10 @@
 # Publishing
 # ------------------------------------------------------------------------------------------
 
-# cron entries to upload the plots and plots.json manifest to an external
-# web site by FTP, configured in config/remote-upload.ini (the entries do
-# nothing until enabled there - see install/remote-upload.ini.example).
+# cron entries to upload the plots and the plots.json/events.json
+# manifests to an external web site by FTP, configured in
+# config/remote-upload.ini (the entries do nothing until enabled there -
+# see install/remote-upload.ini.example).
 # Upload index.html and WWW/images to the remote site once, manually.
 
 # rolling 24-hour plots - every 5 minutes, offset 2 minutes after the
@@ -106,3 +107,9 @@
 # midnight-aligned yesterday/3-day/7-day plots - daily at 00:45 UTC,
 # after the yesterday and period plot jobs
 45 00 * * * /usr/bin/python3 /home/pi/UKRAA-VLF/scripts/UploadDataWWW.py periods >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1
+
+# candidate SID event review plots and events.json manifest (when BAA
+# SID reporting is configured - see config/baa-report.ini) - daily at
+# 00:50 UTC, after ExtractSIDEvents.py. Run manually after reviewing
+# candidates and running ReportSIDMonth.py to refresh the remote page.
+50 00 * * * /usr/bin/python3 /home/pi/UKRAA-VLF/scripts/UploadDataWWW.py events >> /home/pi/UKRAA-VLF/logfiles/logerror.log 2>&1

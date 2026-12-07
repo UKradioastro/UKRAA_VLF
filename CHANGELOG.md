@@ -9,6 +9,20 @@ This project uses calendar versioning in the format `YYYY.MM.patch`.
 
 ### Added
 
+- `events` mode in `scripts/UploadDataWWW.py`: uploads the candidate SID
+  event review plots (`temp/events/YYYY-MM/*.png`) and the
+  `temp/events.json` manifest to the remote FTP site, so the "CANDIDATE
+  SID EVENTS" section of the web page shows the same data on an
+  externally hosted copy of `WWW/index.html` as on the intranet page.
+  Previously only the plots and `plots.json` were uploaded, so the
+  remote events section stayed empty/stale. Runs from a new cron entry
+  daily at 00:50 UTC (after `ExtractSIDEvents.py`); run it manually
+  after reviewing candidates or running `ReportSIDMonth.py` to refresh
+  the remote page straight away. Does nothing until remote upload is
+  enabled in `config/remote-upload.ini`, and exits quietly while
+  `temp/events.json` does not exist (BAA SID reporting not configured).
+  Re-run `install/install.sh` (or add the cron entry from
+  `install/crontabVLF.cron`) on an existing installation to enable it.
 - `daylight_only` (and `daylight_margin_minutes`) keys in the `[alerts]`
   section of `config/alerts.ini`: when enabled, flare alert emails are
   only sent between local sunrise and sunset (UTC, from the daily Sun

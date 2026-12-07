@@ -486,8 +486,9 @@ tls = false
 Behaviour:
 
 * The rolling 24-hour plots and the `plots.json` manifest are uploaded every 5 minutes; the 3/7-day rolling plots hourly; the yesterday/3-day/7-day complete-days plots daily - each shortly after the matching plot job.
+* When BAA SID reporting is configured (see the [Optional BAA SID monthly report](#optional-baa-sid-monthly-report) section), the candidate SID event review plots and the `events.json` manifest are uploaded daily shortly after `ExtractSIDEvents.py`, so the remote page shows the same **CANDIDATE SID EVENTS** section as the intranet page. After reviewing candidates (or running `ReportSIDMonth.py`), run the `events` upload manually to refresh the remote page straight away.
 * The remote layout mirrors the local temp folder (`<directory>/temp/...`), so the same **WWW/index.html** works unchanged on the remote site - upload **index.html** and the **WWW/images** folder into `<directory>` once, manually.
-* `plots.json` is uploaded last, so the remote page never references an image that is not there yet.
+* `plots.json` and `events.json` are uploaded last, so the remote page never references an image that is not there yet.
 * Set `tls = true` for explicit FTPS (FTP over TLS) if your host supports it - it encrypts the password and the transfers.
 * Remote upload failures are non-blocking and do not affect local recording or publishing.
 
@@ -496,6 +497,7 @@ Manual test commands:
 ```
 /usr/bin/python3 ~/UKRAA_VLF/scripts/UploadDataWWW.py rolling
 /usr/bin/python3 ~/UKRAA_VLF/scripts/UploadDataWWW.py periods
+/usr/bin/python3 ~/UKRAA_VLF/scripts/UploadDataWWW.py events
 ```
 
 [Back to Contents...](#contents)
