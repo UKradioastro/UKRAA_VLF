@@ -23,6 +23,14 @@
 #   in <data>/alerts/alert-state.json so each flare alerts once per class
 #   letter; a failed send is retried on the next run.
 #
+#   With daylight_only = true, alert emails are only sent between local
+#   sunrise and sunset (read from the daily Sun file written by
+#   GetDataSun.py) - the VLF receiver cannot record a SID at night
+#   because the D-layer reflection disappears. daylight_margin_minutes
+#   widens (or, if negative, narrows) the window at both ends. Flares
+#   outside the window are recorded as suppressed, not queued for the
+#   morning. If the day's Sun data is missing the alert is sent anyway.
+#
 # Heartbeat:
 #   One daily health-check email, attempted once per UTC day at/after the
 #   configured hour, summarising the last 24 hours of flare activity and
@@ -106,8 +114,15 @@ def load_settings(logfiles_path):
     except ValueError:
         heartbeat_hour = 9
 
+    try:
+        daylight_margin = int(get('alerts', 'daylight_margin_minutes', '0'))
+    except ValueError:
+        daylight_margin = 0
+
     return {
         'email_enabled': parse_bool(get('alerts', 'email_enabled'), False),
+        'daylight_only': parse_bool(get('alerts', 'daylight_only'), False),
+        'daylight_margin_minutes': daylight_margin,
         'threshold_text': threshold_text.upper(),
         'threshold_letter': threshold[0],
         'threshold_flux': threshold[1],
@@ -191,6 +206,52 @@ def flare_current_class(flare):
 
 def parse_time(text):
     return datetime.strptime(text, TIME_FORMAT).replace(tzinfo=timezone.utc)
+
+
+# ==========================================================================================
+#
+# Daylight window (sunrise/sunset from GetDataSun.py)
+#
+# ==========================================================================================
+
+def read_sun_times(data_path, day):
+    """(sunrise, sunset) UTC datetimes from the daily Sun file, or None.
+
+    The file is written by GetDataSun.py as a single record:
+      yyyy-mm-dd hh:mm:ss,sunrise,yyyy-mm-dd hh:mm:ss,sunset
+    """
+    path = os.path.join(data_path, 'Sun', f'{day:%Y}',
+                        f'{day:%Y-%m}', f'{day:%Y-%m-%d}.csv')
+    try:
+        with open(path) as data_file:
+            fields = data_file.readline().strip().split(',')
+        if len(fields) < 4 or fields[1] != 'sunrise' or fields[3] != 'sunset':
+            return None
+        return parse_time(fields[0]), parse_time(fields[2])
+    except (OSError, ValueError):
+        return None
+
+
+def daylight_window(settings, data_path, now):
+    """Evaluate the daylight_only restriction: (in_window, reason_text).
+
+    in_window is True when alert emails may be sent now. reason_text
+    explains a suppression, or notes missing Sun data when sending
+    proceeds anyway (fail open - better a surplus alert than a lost one).
+    """
+    if not settings['daylight_only']:
+        return True, ''
+    times = read_sun_times(data_path, now.date())
+    if times is None:
+        return True, ('no sunrise/sunset data for today - '
+                      'daylight_only not applied')
+    sunrise, sunset = times
+    margin = timedelta(minutes=settings['daylight_margin_minutes'])
+    if sunrise - margin <= now <= sunset + margin:
+        return True, ''
+    return False, (f'outside the daylight window '
+                   f'{sunrise - margin:%H:%M}-{sunset + margin:%H:%M} UTC '
+                   f'(daylight_only = true in alerts.ini)')
 
 
 # ==========================================================================================
